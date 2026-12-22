@@ -1,0 +1,10 @@
+.message.assistant,
+.message.bot,
+.msg.assistant,
+.msg.bot,
+.msg.ai,
+[data-role="assistant"] {
+  align-self: flex-start;
+  width: 100%;
+  padding: 4px 2px;
+}
