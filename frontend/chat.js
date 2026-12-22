@@ -12,11 +12,54 @@ function escapeHtml(str) {
         .replace(/>/g, "&gt;");
 }
 
+function copyToClipboard(text, btn) {
+    const done = () => {
+        const old = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => {
+            btn.textContent = old;
+        }, 1500);
+    };
+
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+        fallbackCopy(text, done);
+    }
+}
+
+function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+        document.execCommand("copy");
+        done();
+    } finally {
+        ta.remove();
+    }
+}
+
 function renderMarkdown(text) {
     let html = escapeHtml(text);
 
-    // Code blocks ```...```
-    html = html.replace(/```([\s\S]*?)```/g, "<pre><code>$1</code></pre>");
+    // Code blocks ```...``` with a Copy button
+    html = html.replace(/```([\s\S]*?)```/g, (_, code) => {
+        const cleanCode = code.replace(/^\n|\n$/g, "");
+        return `
+            <div class="code-block">
+                <div class="code-header">
+                    <span>Code</span>
+                    <button type="button" class="copy-code-btn">Copy</button>
+                </div>
+                <pre><code>${cleanCode}</code></pre>
+            </div>
+        `;
+    });
+
     // Inline code `...`
     html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
     // Bold **...**
@@ -40,6 +83,26 @@ function addMessage(text, role, isThinking = false) {
     }
 
     messagesEl.appendChild(div);
+    if (role === "ai" && !isThinking) {
+        const actions = document.createElement("div");
+        actions.className = "msg-actions";
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "copy-msg-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", () => copyToClipboard(text, copyBtn));
+
+        actions.appendChild(copyBtn);
+        div.appendChild(actions);
+
+        div.querySelectorAll(".copy-code-btn").forEach((codeBtn) => {
+            codeBtn.addEventListener("click", () => {
+                const codeEl = codeBtn.closest(".code-block")?.querySelector("code");
+                copyToClipboard(codeEl ? codeEl.textContent : "", codeBtn);
+            });
+        });
+    }
     const scrollContainer = document.getElementById("threadScroll") || messagesEl;
     scrollContainer.scrollTop = scrollContainer.scrollHeight;
 
