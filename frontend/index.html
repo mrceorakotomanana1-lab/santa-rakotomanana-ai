@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Santa Rakotomanana AI</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            max-width: 760px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+            gap: 10px;
+        }
+
+        .header-controls {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        #messages {
+            background: #1e293b;
+            border-radius: 12px;
+            padding: 16px;
+            height: 400px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .msg {
+            padding: 10px 14px;
+            border-radius: 12px;
+            max-width: 82%;
+            line-height: 1.5;
+            word-wrap: break-word;
+        }
+
+        .user {
+            background: #2563eb;
+            align-self: flex-end;
+            white-space: pre-wrap;
+        }
+
+        .ai {
+            background: #334155;
+            align-self: flex-start;
+        }
+
+        .ai p {
+            margin: 0 0 8px 0;
+        }
+
+        .ai p:last-child {
+            margin-bottom: 0;
+        }
+
+        .ai ul,
+        .ai ol {
+            margin: 6px 0;
+            padding-left: 20px;
+        }
+
+        .ai code {
+            background: #0f172a;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 0.92em;
+        }
+
+        .ai pre {
+            background: #0f172a;
+            padding: 10px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 8px 0;
+        }
+
+        .thinking {
+            opacity: 0.7;
+            font-style: italic;
+            animation: pulse 1.2s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 0.45;
+            }
+
+            50% {
+                opacity: 0.95;
+            }
+        }
+
+        .controls {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        input,
+        select,
+        button {
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: none;
+            font-size: 14px;
+        }
+
+        input {
+            flex: 1;
+            background: #1e293b;
+            color: #fff;
+        }
+
+        button {
+            background: #22c55e;
+            color: #052e16;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button.call {
+            background: #f59e0b;
+            color: #451a03;
+        }
+
+        button.clear {
+            background: #475569;
+            color: #f8fafc;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="header">
+        <h2>Santa Rakotomanana AI</h2>
+        <div class="header-controls">
+            <select id="languageSelect"></select>
+            <button type="button" id="clearBtn" class="clear">Clear</button>
+        </div>
+    </div>
+
+    <div id="messages"></div>
+
+    <form id="chatForm" class="controls">
+        <input id="chatInput" type="text" placeholder="Type a message..." autocomplete="off" />
+        <button type="submit" id="sendBtn">Send</button>
+        <button type="button" id="voiceBtn" class="call">Start Voice</button>
+    </form>
+
+    <script src="chat.js"></script>
+    <script src="voice-call.js"></script>
+</body>
+
+</html>
