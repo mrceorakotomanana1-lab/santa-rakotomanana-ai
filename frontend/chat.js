@@ -40,7 +40,9 @@ function addMessage(text, role, isThinking = false) {
     }
 
     messagesEl.appendChild(div);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    const scrollContainer = document.getElementById("threadScroll") || messagesEl;
+    scrollContainer.scrollTop = scrollContainer.scrollHeight;
+
     return div;
 }
 
