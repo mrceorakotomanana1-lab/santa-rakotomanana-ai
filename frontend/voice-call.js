@@ -29,7 +29,8 @@ voiceBtn.addEventListener("click", () => {
     inCall = true;
     voiceBtn.textContent = "End Voice";
 
-    ws = new WebSocket(`ws://${location.host}/ws/voice`);
+const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${protocol}//${location.host}/ws/voice`);
     ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.type === "ai_reply") {
