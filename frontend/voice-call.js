@@ -3,32 +3,85 @@ let ws = null;
 let recognition = null;
 let inCall = false;
 let isSpeaking = false;
+let restartTimer = null;
+
+function safeStopRecognition() {
+    clearTimeout(restartTimer);
+    if (!recognition) return;
+    try {
+        recognition.onresult = null;
+        recognition.onend = null;
+        recognition.abort(); // plus brutal et plus rapide que stop()
+    } catch { }
+}
+
+function createAndStartRecognition() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec || !inCall || isSpeaking) return;
+
+    recognition = new SpeechRec();
+    recognition.lang = langSelect.value;
+    recognition.continuous = false; // évite les fins de phrases qui reviennent en boucle
+    recognition.interimResults = false;
+
+    recognition.onresult = (event) => {
+        if (!inCall || isSpeaking) return;
+        const transcript = event.results[event.results.length - 1][0].transcript.trim();
+        if (!transcript) return;
+
+        addMessage(transcript, "user");
+        window.speechSynthesis.cancel();
+        ws?.send(JSON.stringify({ type: "cancel_turn" }));
+        ws?.send(
+            JSON.stringify({
+                type: "voice_text",
+                text: transcript,
+                languageCode: langSelect.value,
+            })
+        );
+    };
+
+    recognition.onend = () => {
+        if (!inCall || isSpeaking) return;
+        restartTimer = setTimeout(() => {
+            if (inCall && !isSpeaking) createAndStartRecognition();
+        }, 250);
+    };
+
+    recognition.onerror = () => {
+        if (!inCall || isSpeaking) return;
+        restartTimer = setTimeout(() => {
+            if (inCall && !isSpeaking) createAndStartRecognition();
+        }, 500);
+    };
+
+    try {
+        recognition.start();
+    } catch { }
+}
 
 function speak(text, languageCode) {
     if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel(); // stop any overlapping speech
+
+    isSpeaking = true;
+    safeStopRecognition();
+    window.speechSynthesis.cancel();
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = languageCode || "en-US";
 
-    utterance.onstart = () => {
-        isSpeaking = true;
-        try { recognition?.stop(); } catch { }
-    };
-
-    utterance.onend = () => {
+    const finishSpeaking = () => {
         isSpeaking = false;
-        // Wait 400ms so speaker echo dies down before listening again
-        setTimeout(() => {
-            if (inCall) {
-                try { recognition?.start(); } catch { }
+        clearTimeout(restartTimer);
+        restartTimer = setTimeout(() => {
+            if (inCall && !isSpeaking) {
+                createAndStartRecognition();
             }
-        }, 400);
+        }, 1000); // laisse la réverbération du haut-parleur passer
     };
 
-    utterance.onerror = () => {
-        isSpeaking = false;
-    };
+    utterance.onend = finishSpeaking;
+    utterance.onerror = finishSpeaking;
 
     window.speechSynthesis.speak(utterance);
 }
@@ -37,7 +90,7 @@ voiceBtn.addEventListener("click", () => {
     if (inCall) {
         inCall = false;
         isSpeaking = false;
-        recognition?.stop();
+        safeStopRecognition();
         ws?.close();
         window.speechSynthesis.cancel();
         voiceBtn.textContent = "Start Voice";
@@ -64,26 +117,5 @@ voiceBtn.addEventListener("click", () => {
         }
     };
 
-    recognition = new SpeechRec();
-    recognition.lang = langSelect.value;
-    recognition.continuous = true;
-    recognition.interimResults = false;
-
-    recognition.onresult = (event) => {
-        if (isSpeaking) return;
-
-        const transcript = event.results[event.results.length - 1][0].transcript;
-        addMessage(transcript, "user");
-        window.speechSynthesis.cancel(); // Barge-in
-        ws.send(JSON.stringify({ type: "cancel_turn" }));
-        ws.send(
-            JSON.stringify({
-                type: "voice_text",
-                text: transcript,
-                languageCode: langSelect.value,
-            })
-        );
-    };
-
-    recognition.start();
+    createAndStartRecognition();
 });
