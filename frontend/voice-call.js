@@ -1,5 +1,6 @@
+(() => {
 const voiceBtn = document.getElementById("voiceBtn");
-const langSelect = document.getElementById("languageSelect");
+const getLangSelect = () => document.getElementById("languageSelect");
 
 let ws = null;
 let recognition = null;
@@ -69,7 +70,7 @@ function startRecognition() {
     lastFinalIndex = 0;
 
     const rec = new SpeechRec();
-    rec.lang = langSelect?.value || "en-US";
+    rec.lang = getLangSelect()?.value || "en-US";
     rec.continuous = true;
     rec.interimResults = true;
 
@@ -234,3 +235,4 @@ voiceBtn?.addEventListener("click", () => {
         startVoiceCall();
     }
 });
+})();
