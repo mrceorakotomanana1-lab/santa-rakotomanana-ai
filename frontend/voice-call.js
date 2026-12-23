@@ -21,8 +21,8 @@ function createAndStartRecognition() {
 
     recognition = new SpeechRec();
     recognition.lang = langSelect.value;
-    recognition.continuous = false; // évite les fins de phrases qui reviennent en boucle
-    recognition.interimResults = false;
+    recognition.continuous = true; // évite les fins de phrases qui reviennent en boucle
+    recognition.interimResults = true;
 
     recognition.onresult = (event) => {
         if (!inCall || isSpeaking) return;
@@ -41,10 +41,17 @@ function createAndStartRecognition() {
         );
     };
 
+    let shouldListen = false;
+    let restartTimer = null;
+
     recognition.onend = () => {
-        if (!inCall || isSpeaking) return;
+        if (!shouldListen) return;
+        clearTimeout(restartTimer);
         restartTimer = setTimeout(() => {
-            if (inCall && !isSpeaking) createAndStartRecognition();
+            if (!shouldListen) return;
+            try {
+                recognition.start();
+            } catch { }
         }, 250);
     };
 
