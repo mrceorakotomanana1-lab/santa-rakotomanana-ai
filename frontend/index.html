@@ -54,6 +54,7 @@
                 <div class="topbar-right">
                     <select id="languageSelect" class="lang-select" aria-label="Language"></select>
                     <button type="button" id="clearBtn" class="ghost-btn">Clear Chat</button>
+                    <button type="button" id="settingsBtn" class="ghost-btn">Settings</button>
                 </div>
             </header>
 
@@ -102,8 +103,30 @@
             </footer>
         </main>
     </div>
+    <div class="settings-backdrop" id="settingsBackdrop" hidden>
+        <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+            <header class="settings-header">
+                <div>
+                    <h2 id="settingsTitle">Settings</h2>
+                    <p class="settings-sub">Workspace, account, media, and privacy controls</p>
+                </div>
+                <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="Close settings">✕</button>
+            </header>
 
+            <div class="settings-body">
+                <aside class="settings-nav" id="settingsNav" aria-label="Settings sections">
+                    <button type="button" class="settings-tab active" data-section="workspace">Workspace</button>
+                    <button type="button" class="settings-tab" data-section="account">Account &amp; Plan</button>
+                    <button type="button" class="settings-tab" data-section="preferences">Preferences</button>
+                    <button type="button" class="settings-tab" data-section="privacy">Privacy &amp; Safety</button>
+                </aside>
+
+                <div class="settings-panels" id="settingsPanels"></div>
+            </div>
+        </div>
+    </div>
     <script src="ui-shell.js"></script>
+    <script src="settings.js"></script>
     <script src="chat.js"></script>
     <script src="voice-call.js"></script>
 </body>
