@@ -1,238 +1,361 @@
 (() => {
-const voiceBtn = document.getElementById("voiceBtn");
-const getLangSelect = () => document.getElementById("languageSelect");
+    if (window.__santaVoiceCallInitialized) return;
+    window.__santaVoiceCallInitialized = true;
 
-let ws = null;
-let recognition = null;
-let inCall = false;
-let isSpeaking = false;
-let shouldListen = false;
-let restartTimer = null;
-let pingTimer = null;
-let pendingWsMessages = [];
-let lastFinalIndex = 0;
+    const voiceBtn = document.getElementById("voiceBtn");
+    const getLangSelect = () => document.getElementById("languageSelect");
 
-function clearTimers() {
-    clearTimeout(restartTimer);
-    restartTimer = null;
-    clearInterval(pingTimer);
-    pingTimer = null;
-}
+    let ws = null;
+    let recognition = null;
+    let inCall = false;
+    let isSpeaking = false;
+    let shouldListen = false;
+    let isStartingCall = false;
+    let reconnectAttempts = 0;
 
-function safeStopRecognition() {
-    clearTimeout(restartTimer);
-    restartTimer = null;
-    if (!recognition) return;
-    try {
-        recognition.onresult = null;
-        recognition.onend = null;
-        recognition.onerror = null;
-        recognition.abort();
-    } catch { }
-    recognition = null;
-}
+    let restartTimer = null;
+    let reconnectTimer = null;
+    let pingTimer = null;
+    let ttsKeepAliveTimer = null;
 
-function flushPendingWsMessages() {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    while (pendingWsMessages.length > 0) {
-        ws.send(pendingWsMessages.shift());
+    let pendingWsMessages = [];
+    let lastFinalIndex = 0;
+    let lastSentTranscript = "";
+    let lastSentAt = 0;
+
+    function appendChatMessage(text, role) {
+        if (typeof window.addMessage === "function") {
+            window.addMessage(text, role);
+        }
     }
-}
 
-function sendWsPayload(payload, { queueWhenConnecting = true } = {}) {
-    const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(raw);
-        return true;
+    function clearTimers() {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        clearInterval(pingTimer);
+        pingTimer = null;
+        clearInterval(ttsKeepAliveTimer);
+        ttsKeepAliveTimer = null;
     }
-    if (queueWhenConnecting && ws && ws.readyState === WebSocket.CONNECTING) {
-        pendingWsMessages.push(raw);
-        return true;
+
+    function safeStopRecognition() {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+        if (!recognition) return;
+        try {
+            recognition.onresult = null;
+            recognition.onend = null;
+            recognition.onerror = null;
+            recognition.abort();
+        } catch { }
+        recognition = null;
     }
-    return false;
-}
 
-function scheduleRecognitionRestart(delayMs = 250) {
-    clearTimeout(restartTimer);
-    if (!inCall || !shouldListen || isSpeaking) return;
-
-    restartTimer = setTimeout(() => {
-        if (!inCall || !shouldListen || isSpeaking) return;
-        startRecognition();
-    }, delayMs);
-}
-
-function startRecognition() {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec || !inCall || !shouldListen || isSpeaking) return;
-
-    safeStopRecognition();
-    lastFinalIndex = 0;
-
-    const rec = new SpeechRec();
-    rec.lang = getLangSelect()?.value || "en-US";
-    rec.continuous = true;
-    rec.interimResults = true;
-
-    rec.onresult = (event) => {
-        if (!inCall || !shouldListen || isSpeaking) return;
-
-        let finalChunks = [];
-        const startIdx = Math.max(event.resultIndex, lastFinalIndex);
-
-        for (let i = startIdx; i < event.results.length; i++) {
-            const result = event.results[i];
-            if (result.isFinal) {
-                const piece = result[0]?.transcript?.trim();
-                if (piece) finalChunks.push(piece);
-                lastFinalIndex = i + 1;
+    function flushPendingWsMessages() {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        while (pendingWsMessages.length > 0) {
+            const msg = pendingWsMessages.shift();
+            try {
+                ws.send(msg);
+            } catch {
+                pendingWsMessages.unshift(msg);
+                break;
             }
         }
-
-        const transcript = finalChunks.join(" ").trim();
-        if (!transcript) return;
-
-        addMessage(transcript, "user");
-        window.speechSynthesis?.cancel();
-
-        sendWsPayload({ type: "cancel_turn" }, { queueWhenConnecting: false });
-        sendWsPayload(
-            {
-                type: "voice_text",
-                text: transcript,
-                languageCode: langSelect?.value || "en-US",
-            },
-            { queueWhenConnecting: true }
-        );
-    };
-
-    rec.onend = () => {
-        if (!inCall || !shouldListen || isSpeaking) return;
-        scheduleRecognitionRestart(250);
-    };
-
-    rec.onerror = (event) => {
-        if (!inCall || !shouldListen || isSpeaking) return;
-        if (event?.error === "not-allowed" || event?.error === "service-not-allowed") {
-            endVoiceCall();
-            return;
-        }
-        scheduleRecognitionRestart(500);
-    };
-
-    recognition = rec;
-    try {
-        rec.start();
-    } catch {
-        scheduleRecognitionRestart(400);
     }
-}
 
-function speak(text, languageCode) {
-    if (!("speechSynthesis" in window)) return;
+    function sendWsPayload(payload, { queueWhenConnecting = true } = {}) {
+        const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            try {
+                ws.send(raw);
+                return true;
+            } catch {
+                return false;
+            }
+        }
+        if (queueWhenConnecting && (!ws || ws.readyState === WebSocket.CONNECTING)) {
+            if (pendingWsMessages.length < 25) {
+                pendingWsMessages.push(raw);
+            }
+            return true;
+        }
+        return false;
+    }
 
-    isSpeaking = true;
-    shouldListen = false;
-    safeStopRecognition();
-    window.speechSynthesis.cancel();
+    function scheduleRecognitionRestart(delayMs = 250) {
+        clearTimeout(restartTimer);
+        if (!inCall || !shouldListen || isSpeaking) return;
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = languageCode || langSelect?.value || "en-US";
+        restartTimer = setTimeout(() => {
+            if (!inCall || !shouldListen || isSpeaking) return;
+            startRecognition();
+        }, delayMs);
+    }
 
-    const finishSpeaking = () => {
-        isSpeaking = false;
-        if (!inCall) return;
-        shouldListen = true;
-        scheduleRecognitionRestart(1000);
-    };
+    function startRecognition() {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec || !inCall || !shouldListen || isSpeaking) return;
 
-    utterance.onend = finishSpeaking;
-    utterance.onerror = finishSpeaking;
+        safeStopRecognition();
+        lastFinalIndex = 0;
 
-    window.speechSynthesis.speak(utterance);
-}
+        const rec = new SpeechRec();
+        rec.lang = getLangSelect()?.value || "en-US";
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
 
-function startPingKeepalive() {
-    clearInterval(pingTimer);
-    pingTimer = setInterval(() => {
-        if (!inCall) return;
-        sendWsPayload({ type: "ping" }, { queueWhenConnecting: false });
-    }, 20000);
-}
+        rec.onresult = (event) => {
+            if (!inCall || !shouldListen || isSpeaking) return;
 
-function endVoiceCall() {
-    inCall = false;
-    isSpeaking = false;
-    shouldListen = false;
-    pendingWsMessages = [];
-    lastFinalIndex = 0;
+            const finalChunks = [];
+            const startIdx = Math.max(event.resultIndex || 0, lastFinalIndex);
 
-    clearTimers();
-    safeStopRecognition();
-    window.speechSynthesis?.cancel();
+            for (let i = startIdx; i < event.results.length; i++) {
+                const result = event.results[i];
+                if (result.isFinal) {
+                    const piece = result[0]?.transcript?.trim();
+                    if (piece) finalChunks.push(piece);
+                    lastFinalIndex = i + 1;
+                }
+            }
 
-    if (ws) {
+            const transcript = finalChunks.join(" ").replace(/\s+/g, " ").trim();
+            if (!transcript) return;
+
+            const now = Date.now();
+            if (transcript === lastSentTranscript && now - lastSentAt < 1500) {
+                return;
+            }
+            lastSentTranscript = transcript;
+            lastSentAt = now;
+
+            appendChatMessage(transcript, "user");
+            stopSpeechSynthesis();
+
+            sendWsPayload({ type: "cancel_turn" }, { queueWhenConnecting: false });
+            sendWsPayload(
+                {
+                    type: "voice_text",
+                    text: transcript,
+                    languageCode: getLangSelect()?.value || "en-US",
+                },
+                { queueWhenConnecting: true }
+            );
+        };
+
+        rec.onend = () => {
+            if (!inCall || !shouldListen || isSpeaking) return;
+            scheduleRecognitionRestart(250);
+        };
+
+        rec.onerror = (event) => {
+            const err = event?.error || "";
+            if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture") {
+                endVoiceCall();
+                return;
+            }
+            if (!inCall || !shouldListen || isSpeaking) return;
+            if (err === "no-speech" || err === "aborted" || err === "network") {
+                scheduleRecognitionRestart(400);
+                return;
+            }
+            scheduleRecognitionRestart(500);
+        };
+
+        recognition = rec;
+        try {
+            rec.start();
+        } catch {
+            scheduleRecognitionRestart(450);
+        }
+    }
+
+    function stopSpeechSynthesis() {
+        clearInterval(ttsKeepAliveTimer);
+        ttsKeepAliveTimer = null;
+        if ("speechSynthesis" in window) {
+            try {
+                window.speechSynthesis.cancel();
+            } catch { }
+        }
+    }
+
+    function speak(text, languageCode) {
+        if (!("speechSynthesis" in window) || !text) return;
+
+        isSpeaking = true;
+        shouldListen = false;
+        safeStopRecognition();
+        stopSpeechSynthesis();
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = languageCode || getLangSelect()?.value || "en-US";
+
+        let finished = false;
+        const finishSpeaking = () => {
+            if (finished) return;
+            finished = true;
+            clearInterval(ttsKeepAliveTimer);
+            ttsKeepAliveTimer = null;
+            isSpeaking = false;
+            if (!inCall) return;
+            shouldListen = true;
+            scheduleRecognitionRestart(900);
+        };
+
+        utterance.onend = finishSpeaking;
+        utterance.onerror = finishSpeaking;
+
+        // Chrome can pause long speechSynthesis utterances after ~15s
+        ttsKeepAliveTimer = setInterval(() => {
+            if (!isSpeaking || !inCall) {
+                clearInterval(ttsKeepAliveTimer);
+                ttsKeepAliveTimer = null;
+                return;
+            }
+            try {
+                if (window.speechSynthesis.paused) {
+                    window.speechSynthesis.resume();
+                }
+            } catch { }
+        }, 5000);
+
+        try {
+            window.speechSynthesis.speak(utterance);
+        } catch {
+            finishSpeaking();
+        }
+    }
+
+    function startPingKeepalive() {
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => {
+            if (!inCall) return;
+            sendWsPayload({ type: "ping" }, { queueWhenConnecting: false });
+        }, 20000);
+    }
+
+    function cleanupSocket() {
+        if (!ws) return;
         try {
             ws.onopen = null;
             ws.onmessage = null;
             ws.onclose = null;
             ws.onerror = null;
-            ws.close();
+            if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                ws.close(1000, "Call ended");
+            }
         } catch { }
         ws = null;
     }
 
-    if (voiceBtn) voiceBtn.textContent = "Start Voice";
-}
+    function connectWebSocket() {
+        if (!inCall) return;
+        cleanupSocket();
 
-function startVoiceCall() {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-        alert("Your browser does not support SpeechRecognition. Try Chrome.");
-        return;
+        const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(`${protocol}//${location.host}/ws/voice`);
+        ws = socket;
+
+        socket.onopen = () => {
+            if (ws !== socket || !inCall) return;
+            reconnectAttempts = 0;
+            flushPendingWsMessages();
+            startPingKeepalive();
+        };
+
+        socket.onmessage = (event) => {
+            if (ws !== socket || !inCall) return;
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === "ai_reply" && data.text) {
+                    appendChatMessage(data.text, "ai");
+                    speak(data.text, data.languageCode);
+                } else if (data.type === "pong") {
+                    // Keepalive acknowledged
+                }
+            } catch { }
+        };
+
+        socket.onclose = (event) => {
+            if (ws === socket) ws = null;
+            clearInterval(pingTimer);
+            pingTimer = null;
+
+            if (!inCall || event?.code === 1000) return;
+
+            reconnectAttempts += 1;
+            const backoff = Math.min(1000 * 2 ** Math.min(reconnectAttempts - 1, 4), 10000);
+            clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(() => {
+                if (inCall) connectWebSocket();
+            }, backoff);
+        };
+
+        socket.onerror = () => {
+            // Let onclose handle reconnect with backoff
+        };
     }
 
-    endVoiceCall();
+    function endVoiceCall() {
+        inCall = false;
+        isSpeaking = false;
+        shouldListen = false;
+        isStartingCall = false;
+        reconnectAttempts = 0;
+        pendingWsMessages = [];
+        lastFinalIndex = 0;
+        lastSentTranscript = "";
+        lastSentAt = 0;
 
-    inCall = true;
-    shouldListen = true;
-    isSpeaking = false;
-    if (voiceBtn) voiceBtn.textContent = "End Voice";
+        clearTimers();
+        safeStopRecognition();
+        stopSpeechSynthesis();
+        cleanupSocket();
 
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${protocol}//${location.host}/ws/voice`);
-
-    ws.onopen = () => {
-        flushPendingWsMessages();
-        startPingKeepalive();
-    };
-
-    ws.onmessage = (event) => {
-        try {
-            const data = JSON.parse(event.data);
-            if (data.type === "ai_reply") {
-                addMessage(data.text, "ai");
-                speak(data.text, data.languageCode);
-            }
-        } catch { }
-    };
-
-    ws.onclose = () => {
-        if (inCall) scheduleRecognitionRestart(500);
-    };
-
-    ws.onerror = () => {
-        // Keep call alive briefly in case of transient proxy hiccups
-    };
-
-    startRecognition();
-}
-
-voiceBtn?.addEventListener("click", () => {
-    if (inCall) {
-        endVoiceCall();
-    } else {
-        startVoiceCall();
+        if (voiceBtn) voiceBtn.textContent = "Start Voice";
     }
-});
+
+    function startVoiceCall() {
+        if (isStartingCall) return;
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) {
+            alert("Your browser does not support SpeechRecognition. Try Chrome.");
+            return;
+        }
+
+        isStartingCall = true;
+        clearTimers();
+        safeStopRecognition();
+        stopSpeechSynthesis();
+        cleanupSocket();
+
+        inCall = true;
+        shouldListen = true;
+        isSpeaking = false;
+        reconnectAttempts = 0;
+        lastFinalIndex = 0;
+        lastSentTranscript = "";
+        lastSentAt = 0;
+
+        if (voiceBtn) voiceBtn.textContent = "End Voice";
+
+        connectWebSocket();
+        startRecognition();
+        isStartingCall = false;
+    }
+
+    window.addEventListener("beforeunload", endVoiceCall);
+
+    voiceBtn?.addEventListener("click", () => {
+        if (inCall) {
+            endVoiceCall();
+        } else {
+            startVoiceCall();
+        }
+    });
 })();
