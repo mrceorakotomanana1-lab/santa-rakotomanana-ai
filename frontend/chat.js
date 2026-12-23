@@ -72,7 +72,7 @@ function renderMarkdown(text) {
     return html;
 }
 
-function addMessage(text, role, isThinking = false) {
+function addMessage(text, role, isThinking = false, save = true) {
     const div = document.createElement("div");
     div.className = `msg ${role}${isThinking ? " thinking" : ""}`;
 
@@ -106,6 +106,10 @@ function addMessage(text, role, isThinking = false) {
     const scrollContainer = document.getElementById("threadScroll") || messagesEl;
     scrollContainer.scrollTop = scrollContainer.scrollHeight;
 
+    if (save && !isThinking) {
+        window.SantaThreadBridge?.appendMessage(role, text);
+    }
+
     return div;
 }
 
@@ -138,3 +142,66 @@ async function loadLanguages() {
         }
     }
 }
+chatForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = chatInput?.value.trim();
+    if (!text) return;
+
+    const emptyState = document.getElementById("emptyState");
+    if (emptyState) emptyState.hidden = true;
+
+    addMessage(text, "user");
+    chatInput.value = "";
+    chatInput.style.height = "auto";
+
+    if (sendBtn) sendBtn.disabled = true;
+    const thinkingEl = addMessage("Thinking...", "ai", true, false);
+
+    try {
+        const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message: text,
+                language: langSelect?.value || "en-US"
+            })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const reply = data.reply || data.response || data.message || "No response received.";
+
+        thinkingEl.remove();
+        addMessage(reply, "ai");
+    } catch {
+        thinkingEl.remove();
+        addMessage("Could not reach the server. Please try again.", "ai", false, false);
+    } finally {
+        if (sendBtn) sendBtn.disabled = false;
+    }
+});
+clearBtn?.addEventListener("click", async () => {
+    await fetch("/api/reset", { method: "POST" }).catch(() => { });
+    messagesEl.innerHTML = "";
+    window.SantaThreadBridge?.clearActiveThread();
+});
+
+function renderStoredThread(threadId) {
+    const emptyState = document.getElementById("emptyState");
+    const msgs = window.SantaThreadBridge?.getThreadMessages(threadId) || [];
+    messagesEl.innerHTML = "";
+
+    if (!msgs.length) {
+        if (emptyState) emptyState.hidden = false;
+        return;
+    }
+
+    if (emptyState) emptyState.hidden = true;
+    msgs.forEach((m) => addMessage(m.text, m.role, false, false));
+}
+
+if (window.SantaThreadBridge) {
+    window.SantaThreadBridge.loadThreadIntoUI = renderStoredThread;
+    renderStoredThread(window.SantaThreadBridge.getActiveId());
+}
+
+loadLanguages();
