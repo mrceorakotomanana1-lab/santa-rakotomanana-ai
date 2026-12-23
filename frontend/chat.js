@@ -110,77 +110,31 @@ function addMessage(text, role, isThinking = false) {
 }
 
 async function loadLanguages() {
-    const res = await fetch("/api/languages");
-    const langs = await res.json();
-    langs.forEach((l) => {
-        const opt = document.createElement("option");
-        opt.value = l.code;
-        opt.textContent = l.name;
-        langSelect.appendChild(opt);
-    });
-}
-
-clearBtn.addEventListener("click", async () => {
-    await fetch("/api/reset", { method: "POST" });
-    messagesEl.innerHTML = "";
-});
-
-chatForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const message = chatInput.value.trim();
-    if (!message) return;
-
-    addMessage(message, "user");
-    chatInput.value = "";
-    sendBtn.disabled = true;
-
-    const thinkingBubble = addMessage("Thinking...", "ai", true);
-
+    if (!langSelect) return;
     try {
-        const res = await fetch("/api/chat", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message, languageCode: langSelect.value }),
+        const res = await fetch("/api/languages");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const langs = await res.json();
+        langSelect.innerHTML = "";
+        langs.forEach((l) => {
+            const opt = document.createElement("option");
+            opt.value = l.code;
+            opt.textContent = l.name;
+            langSelect.appendChild(opt);
         });
-        const data = await res.json();
-        thinkingBubble.remove();
-        addMessage(data.reply || "No response received.", "ai");
     } catch {
-        thinkingBubble.remove();
-        addMessage("Network error: could not reach server.", "ai");
-    } finally {
-        sendBtn.disabled = false;
-        chatInput.focus();
+        if (!langSelect.options.length) {
+            const fallback = [
+                { code: "en-US", name: "English" },
+                { code: "mg-MG", name: "Malagasy" },
+                { code: "fr-FR", name: "Français" }
+            ];
+            fallback.forEach((l) => {
+                const opt = document.createElement("option");
+                opt.value = l.code;
+                opt.textContent = l.name;
+                langSelect.appendChild(opt);
+            });
+        }
     }
-});
-
-loadLanguages();
-let deferredInstallPrompt = null;
-const installBtn = document.getElementById("installBtn");
-
-window.addEventListener("beforeinstallprompt", (event) => {
-    event.preventDefault();
-    deferredInstallPrompt = event;
-    if (installBtn) installBtn.hidden = false;
-});
-
-installBtn?.addEventListener("click", async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
-    const { outcome } = await deferredInstallPrompt.userChoice;
-    deferredInstallPrompt = null;
-    if (outcome === "accepted") {
-        installBtn.hidden = true;
-    }
-});
-
-window.addEventListener("appinstalled", () => {
-    deferredInstallPrompt = null;
-    if (installBtn) installBtn.hidden = true;
-});
-
-if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js").catch(() => { });
-    });
 }
